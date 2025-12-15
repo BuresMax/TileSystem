@@ -1,4 +1,10 @@
-To do:
-    fix box and line
+screen limit: 49x28
 
-
+┌──────────┐
+│-> Status │    ┌────────┐
+│-> Equip  │ -> │-> Ledor│
+│-> Item   │    │-> Rysa │
+│-> Quests │    │-> Mintz│
+│-> Map    │    │-> Krun │
+│-> Options│    └────────┘
+└──────────┘

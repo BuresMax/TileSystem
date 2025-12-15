@@ -1,4 +1,5 @@
 import os
+import copy
 
 def normalizeDirection(user:str) -> str:
     """Normalize a user-provided direction string to a canonical value.
@@ -156,6 +157,8 @@ class PrintMap:
         dimensions = getDictDimensions(self.map)
         self.width = dimensions[0]
         self.height = dimensions[1]
+        self.ID = -2
+        self.type = "none"
 
     def normalize(self) -> None:
         """Shift map coordinates so the minimum x and y start at 1.
@@ -336,10 +339,58 @@ class PrintMap:
                 self.map[vectorToCords([x, y])] = character
 
     def overlay(self, add:"PrintMap", addPos:list[int], fade:bool = False) -> None:
+        """Overlay another `PrintMap` onto this map at a specified position.
+
+        The method copies cells from the `add` map into `self.map` starting at
+        `addPos` (interpreted as an [x, y] coordinate). If `fade` is True, only
+        non-space characters from the `add` map will overwrite cells in the
+        base map; otherwise all characters are copied.
+
+        Args:
+            add (PrintMap): The source map to overlay onto this map.
+            addPos (list[int]): Two-element [x, y] position in this map where
+                the top-left of `add` will be placed. Coordinates are 1-based
+                like the rest of the module.
+            fade (bool): If True, treat space characters in `add` as transparent
+                and do not overwrite the destination cells. Defaults to False.
+
+        Returns:
+            None: Modifies `self.map` in place.
+        """
         for x in range(0, add.width):
             for y in range(0, add.height):
                 if not fade or add.map[vectorToCords([x + 1, y + 1])] != " ":
                     self.map[vectorToCords([addPos[0] + x, addPos[1] + y])] = add.map[vectorToCords([x + 1, y + 1])]
+
+    def bold(self) -> None:
+        for cords in self.map.copy():
+            match self.map[cords]:
+                case "─":
+                    char = "━"
+                case "│":
+                    char = "┃"
+                case "┌":
+                    char = "┏"
+                case "┐":
+                    char = "┓"
+                case "└":
+                    char = "┗"
+                case "┘":
+                    char = "┛"
+                case "├":
+                    char = "┣"
+                case "┤":
+                    char = "┫"
+                case "┬":
+                    char = "┳"
+                case "┴":
+                    char = "┻"
+                case "┼":
+                    char = "╋"
+                case _:
+                    char = self.map[cords]
+            
+            self.map[cords] = char
 
     def print(self, clear:bool = True):
         """Print the map to stdout line by line from y=1..height.
@@ -362,6 +413,20 @@ class PrintMap:
         return ""
 
 def createBlankMap(dimensions:list[int]) -> PrintMap:
+    """Create a blank `PrintMap` filled with space characters.
+
+    The returned `PrintMap` will have dimensions specified by
+    `dimensions` where `dimensions[0]` is the width (x) and
+    `dimensions[1]` is the height (y). Each cell is initialized to a single
+    space character (" ").
+
+    Args:
+        dimensions (list[int]): Two-element list [width, height] describing
+            the size of the blank map in character cells.
+
+    Returns:
+        PrintMap: A new `PrintMap` instance populated with spaces.
+    """
     finalList = []
     for _ in range(0, dimensions[1]):
         dump = ""
@@ -372,9 +437,41 @@ def createBlankMap(dimensions:list[int]) -> PrintMap:
     return PrintMap(finalList)
 
 class Choice:
+    """Represent a selectable option consisting of inactive/active visuals.
+
+    A `Choice` holds two `PrintMap` representations (inactive and active)
+    and a position where those maps should be overlaid when rendering a
+    `Menu`. Navigation links to other choices can be provided.
+    """
     def __init__(self, inactiveMapData, activeMapData, position:list[int], upLink = None, downLink = None, rightLink = None, leftLink = None):
+        """Initialize a `Choice`.
+
+        Args:
+            inactiveMapData (list|dict|PrintMap): Map data (2D list or
+                coordinate dict) or a `PrintMap` used to render the choice when
+                it is inactive.
+            activeMapData (list|dict|PrintMap): Map data or `PrintMap` used
+                to render the choice when it is active/selected.
+            position (list[int]): Two-element [x, y] position where the
+                choice's map will be overlaid within a containing `Menu`.
+            upLink: Key (ID) of the choice reached by moving up from this
+                choice, or None.
+            downLink: Key (ID) of the choice reached by moving down from this
+                choice, or None.
+            rightLink: Key (ID) of the choice reached by moving right from
+                this choice, or None.
+            leftLink: Key (ID) of the choice reached by moving left from this
+                choice, or None.
+
+        Returns:
+            None
+        """
         self.inactiveMap = PrintMap(inactiveMapData)
-        self.activeMap = PrintMap(activeMapData)
+        if activeMapData == None:
+            self.activeMap = copy.deepcopy(PrintMap(inactiveMapData))
+            self.activeMap.bold()
+        else:
+            self.activeMap = PrintMap(activeMapData)
         self.active = False
         self.position = position
         self.links = {
@@ -385,7 +482,27 @@ class Choice:
         }
 
 class Menu(PrintMap):
+    """A menu composed of multiple `Choice` overlays on top of a base map.
+
+    `Menu` extends `PrintMap` and overlays each `Choice`'s inactive or
+    active visual representation at the choice's configured position. The
+    menu tracks which choice is currently selected by `position`.
+    """
     def __init__(self, mapData, choices:dict[Choice], startID):
+        """Initialize a `Menu` and overlay its choices.
+
+        Args:
+            mapData (list|dict|PrintMap): Base map data for the menu (2D
+                list or coordinate dict) or a `PrintMap`.
+            choices (dict[Choice]): Mapping of choice IDs to `Choice`
+                instances.
+            startID: The ID of the initially selected choice.
+
+        Returns:
+            None
+        """
+        if type(mapData) == PrintMap:
+            mapData = mapData.map
         super().__init__(mapData)
         for choice in choices:
             target = choices[choice]
@@ -395,9 +512,24 @@ class Menu(PrintMap):
                 self.overlay(target.inactiveMap, target.position)
             
         self.position = startID
+        self.default = startID
         self.choices = choices
 
     def changePosition(self, direction:str) -> None:
+        """Move the menu selection in the given direction.
+
+        The method checks the currently selected `Choice`'s navigation links
+        and updates the menu to show the newly selected choice as active.
+
+        Args:
+            direction (str): Direction to move the selection (one of
+                "up", "down", "left", "right" or WASD single-letter
+                inputs). The input will be normalized.
+
+        Returns:
+            None: If the current choice has no link in the given direction,
+            the method returns without changing state.
+        """
         direction = normalizeDirection(direction)
         
         currentChoice = self.choices[self.position]
@@ -412,10 +544,39 @@ class Menu(PrintMap):
         self.overlay(targetChoice.activeMap, targetChoice.position)
         self.overlay(currentChoice.inactiveMap, currentChoice.position)
 
+    def setPosition(self, changePosition:str) -> None:
+        self.overlay(self.choices[self.position].inactiveMap, self.choices[self.position].position)
+        self.position = changePosition
+        self.overlay(self.choices[self.position].activeMap, self.choices[self.position].position)
+
 class TileMap:
+    """A grid of reusable tiles that can be converted into a printable map.
+
+    `TileMap` represents a larger map assembled from smaller `PrintMap`
+    tiles. Each logical map cell stores a `PrintMap` tile of fixed
+    `tileDimensions`. The `getPrintMap` method composes the full character
+    grid from the tile instances.
+    """
     def __init__(self, mapDimensions:list[int], tileDimensions:list[int], tile:PrintMap = None) -> None:
+        """Create a `TileMap` with the given map and tile dimensions.
+
+        Args:
+            mapDimensions (list[int]): Two-element [width, height] number of
+                tiles horizontally and vertically.
+            tileDimensions (list[int]): Two-element [width, height] size of
+                each tile in characters.
+            tile (PrintMap, optional): Default tile to populate the map with.
+                If omitted, a blank tile of `tileDimensions` is used.
+
+        Returns:
+            None
+        """
+        
         if tile == None:
             tile = createBlankMap(tileDimensions)
+
+        tile.ID = 0
+        tile.type = "ground"
         
         self.map = {}
         for x in range(1, mapDimensions[0] + 1):
@@ -427,6 +588,25 @@ class TileMap:
         self.mapDimensions = mapDimensions
 
     def line(self, points:list[list[int]], tile:PrintMap) -> None:
+        """Place a `tile` along a straight line of tile coordinates.
+
+        The `points` argument is a pair of tile-grid coordinates (each a
+        two-element [x, y] list) that define the ends of a straight
+        horizontal or vertical line. The method replaces the tiles along the
+        line with the provided `tile` instance.
+
+        Args:
+            points (list[list[int]]): [[x1, y1], [x2, y2]] tile-grid endpoints.
+            tile (PrintMap): Tile to place along the line.
+
+        Raises:
+            Exception: If the provided tile size doesn't match existing tiles
+                or the points don't form a straight horizontal/vertical line.
+        """
+
+        tile.ID = -1
+        tile.type = "wall"
+
         if tile.width != self.defaultTile.width or tile.height != self.defaultTile.height:
             raise Exception("Given tile must be the same size as the rest of the map.")
         
@@ -453,13 +633,60 @@ class TileMap:
             for x in range(rangeBottom, rangeTop + 1):
                 self.map[vectorToCords([x, points[0][1]])] = tile
 
-    def boundry(self, wallTile:PrintMap):
-        self.line([[1, 1], [self.mapDimensions[0], 1]], wallTile)
-        self.line([[1, 1], [1, self.mapDimensions[1]]], wallTile)
-        self.line([self.mapDimensions, [self.mapDimensions[0], 1]], wallTile)
-        self.line([[1, self.mapDimensions[1]], self.mapDimensions], wallTile)
+    def boundry(self, tile:PrintMap) -> None:
+        """Add a rectangular boundary of `wallTile` around the tile grid.
+
+        This convenience method places `wallTile` along the four edges of the
+        tile grid to form a border.
+
+        Args:
+            wallTile (PrintMap): Tile to use when drawing the boundary.
+
+        Returns:
+            None
+        """
+        tile.ID = -1
+        tile.type = "wall"
+
+        self.line([[1, 1], [self.mapDimensions[0] , 1]], tile)
+        self.line([[1, 1], [1, self.mapDimensions[1]]], tile)
+        self.line([self.mapDimensions, [self.mapDimensions[0], 1]], tile)
+        self.line([[1, self.mapDimensions[1]], self.mapDimensions], tile)
+
+    def fixWalls(self, wallSet:dict):
+        for cords in self.map.keys():
+            if self.map[cords].type != "wall":
+                continue
+
+            vectorCords = cordsToVector(cords)
+            wallCode = ""
+            for alter in [[0, -1], [1, 0], [0, 1], [-1, 0]]:
+                targetPos = [vectorCords[0] + alter[0], vectorCords[1] + alter[1]]
+                targetPos = vectorToCords(targetPos)
+
+                try:
+                    targetTile = self.map[targetPos]
+                    if targetTile.type == "wall":
+                        wallCode += "1"
+                    else:
+                        wallCode += "0"
+
+                except KeyError:
+                    wallCode += "0"
+                
+            self.map[cords] = wallSet[wallCode]
+            self.map[cords].type = "wall"
 
     def getPrintMap(self) -> PrintMap:
+        """Compose and return a `PrintMap` representing the full character map.
+
+        This method expands the tile grid so that each tile's characters are
+        placed into a single large coordinate-keyed dict which is then used to
+        construct and return a `PrintMap` of the combined map.
+
+        Returns:
+            PrintMap: The composed character map covering all tiles.
+        """
         dump = {}
         
         charDimensions = [self.mapDimensions[0] * self.tileDimensions[0], self.mapDimensions[1] * self.tileDimensions[1]]
@@ -485,28 +712,39 @@ class TileMap:
 
         return PrintMap(dump)
 
-    def print(self, center:list[int], radius:int):
-        tempMap = self.getPrintMap()
-        tempMapDim = [tempMap.width, tempMap.height]
-        xCharRadius = radius * self.tileDimensions[0]
-        yCharRadius = radius * self.tileDimensions[1]
+    def specialTile(self, tile:PrintMap, position:list[int], tileType:str, tileID:int) -> None:
+        tile.ID = tileID
+        tile.type = tileType
+        self.map[vectorToCords(position)] = tile
 
-        centerCornerPos = [(center[0] - 1) * self.tileDimensions[0] + 1, (center[1] - 1) * self.tileDimensions[1] + 1]
+    def centerPrintMap(self, center:list[int], radius:int, centerTile:PrintMap = None) -> PrintMap:
+        copiedTileMap = copy.deepcopy(self)
+        if centerTile != None:
+            copiedTileMap.map[vectorToCords(center)] = centerTile
+        tempMap = copiedTileMap.getPrintMap()
 
-        if centerCornerPos[0] - xCharRadius > 1:
-            tempMap.remove("left", centerCornerPos[0] - xCharRadius - 1)
+        if center[0] - radius > 1:
+            tempMap.remove("left", (center[0] - (radius + 1)) * self.tileDimensions[0])
+        elif center[0] - radius < 1:
+            tempMap.add("left", (radius - center[0] + 1) * self.tileDimensions[0], " ")
 
-        if centerCornerPos[1] - yCharRadius > 1:
-            tempMap.remove("up", centerCornerPos[1] - yCharRadius - 1)
+        if center[1] - radius > 1:
+            tempMap.remove("up", (center[1] - (radius + 1)) * self.tileDimensions[1])
+        elif center[1] - radius < 1:
+            tempMap.add("up", (radius - center[1] + 1) * self.tileDimensions[1], " ")
 
-        if centerCornerPos[0] + self.tileDimensions[0] + xCharRadius - 1 < tempMapDim[0]:
-            tempMap.remove("right", centerCornerPos[0] + self.tileDimensions[0] + xCharRadius - 1)
+        if center[0] + radius < self.mapDimensions[0]:
+            tempMap.remove("right", (self.mapDimensions[0] - (center[0] + radius)) * self.tileDimensions[0])
+        elif center[0] + radius > self.mapDimensions[0]:
+            tempMap.add("right", (radius + center[0] - self.mapDimensions[0]) * self.tileDimensions[0], " ")
         
-        if centerCornerPos[1] + self.tileDimensions[1] + yCharRadius - 1 < tempMapDim[1]:
-            tempMap.remove("down", centerCornerPos[1] + self.tileDimensions[1] + yCharRadius - 1)
+        if center[1] + radius < self.mapDimensions[1]:
+            tempMap.remove("down", (self.mapDimensions[1] - (center[1] + radius)) * self.tileDimensions[1])
+        elif center[1] + radius > self.mapDimensions[1]:
+            tempMap.add("down", (radius + center[1] - self.mapDimensions[1]) * self.tileDimensions[1], " ")
 
-        tempMap.print()
-     
+        return tempMap
+
     def __str__(self):
         self.getPrintMap().print()
         return ""
